@@ -20,7 +20,7 @@ export __gshared extern(C) PyDateTime_CAPI* PyDateTimeAPI;
 imported!"python.c".PyObject* createPythonModule(string name, functions...)() nothrow {
     import python.c: PyModule_Create, PyModuleDef, pyModuleDefHeadInit, PyMethodDef,
         PyCFunction, PyCFunctionWithKeywords, PyObject,
-        METH_VARARGS, METH_KEYWORDS, pyDateTimeImport;
+        METH_VARARGS, METH_KEYWORDS, pyDateTimeImport, Py_AtExit;
     import core.runtime: rt_init, rt_term;
 
     try
@@ -64,12 +64,21 @@ imported!"python.c".PyObject* createPythonModule(string name, functions...)() no
         );
     }}
 
-    static extern(C) void terminateDRuntime(void*) nothrow {
+    // Do not terminate the D runtime in `m_free`. Python frees the module
+    // in `Py_FinalizeEx` before its last garbage collection, and that
+    // collection can still free Python objects that hold D GC memory.
+    // After `rt_term`, that memory is unmapped and the process crashes.
+    // Python calls the `Py_AtExit` functions after that last collection.
+    static extern(C) void terminateDRuntime() nothrow {
         try
             rt_term;
         catch(Exception _)
             assert(0, "DRuntime termination should never fail.");
     }
+
+    static bool terminationRegistered;
+    if(!terminationRegistered)
+        terminationRegistered = Py_AtExit(&terminateDRuntime) == 0;
 
     static PyModuleDef moduleDef;
     moduleDef = PyModuleDef(
@@ -79,7 +88,6 @@ imported!"python.c".PyObject* createPythonModule(string name, functions...)() no
         -1, // size,
         &methodDefs[0],
     );
-    moduleDef.m_free = &terminateDRuntime;
 
     return PyModule_Create(&moduleDef);
 }

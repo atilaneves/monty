@@ -26,12 +26,21 @@ export PyObject* PyInit_raw() {
         PyMethodDef(null, null, 0, null), // sentinel
     ];
 
-    static extern(C) void terminateDRuntime(void*) nothrow {
+    // Do not terminate the D runtime in `m_free`. Python frees the module
+    // in `Py_FinalizeEx` before its last garbage collection, and that
+    // collection can still free Python objects that hold D GC memory.
+    // After `rt_term`, that memory is unmapped and the process crashes.
+    // Python calls the `Py_AtExit` functions after that last collection.
+    static extern(C) void terminateDRuntime() nothrow {
         try
             rt_term;
         catch(Exception _)
             assert(0, "DRuntime termination should never fail.");
     }
+
+    static bool terminationRegistered;
+    if(!terminationRegistered)
+        terminationRegistered = Py_AtExit(&terminateDRuntime) == 0;
 
     static PyModuleDef moduleDef;
     moduleDef = PyModuleDef(
@@ -41,7 +50,6 @@ export PyObject* PyInit_raw() {
         -1, // global state
         &methods[0],
     );
-    moduleDef.m_free = &terminateDRuntime;
 
     return PyModule_Create(&moduleDef);
 }
